@@ -1,0 +1,191 @@
+---
+title: "Case 31 Summary of Data Analysis: H5a to H5d"
+subtitle: "Employees Federal Credit Union"
+author: "Michelle Diaz"
+date: today
+format:
+  html:
+    toc: true
+    toc-depth: 3
+    number-sections: false
+    code-fold: true
+    code-tools: true
+    embed-resources: true
+    output-file: index.html
+    theme: cosmo
+execute:
+  echo: true
+  warning: false
+  message: false
+---
+
+## Overview {.unnumbered}
+
+This report summarizes the results for hypotheses H5a to H5d in Case 31 (Employees Federal Credit Union). All four hypotheses share one dependent variable, the overall attitude toward the credit union's operational efficiency, so they are tested together in one multiple regression.
+
+- **H5a:** Member belief that the credit union keeps personal financial information confidential will positively influence the overall attitude toward the credit union's operational efficiency.
+- **H5b:** Loan application processing promptness will positively influence the overall attitude toward the credit union's operational efficiency.
+- **H5c:** Member satisfaction with the level of financial services in meeting needs will positively influence the overall attitude toward the credit union's operational efficiency.
+- **H5d:** Loan application simplicity and easiness will positively influence the overall attitude toward the credit union's operational efficiency.
+
+| Hypothesis | Role | Variable | Meaning | Scale |
+|---|---|---|---|---|
+| (all) | D.V. | Q37r | Overall rating of management and operational efficiency (reversed, so higher is better) | Interval |
+| H5a | I.V. | Q31 | Personnel keep my financial information confidential | Interval |
+| H5b | I.V. | Q32 | Prompt in processing loan applications | Interval |
+| H5c | I.V. | Q33 | Current services meet members' needs | Interval |
+| H5d | I.V. | Q34 | Loan applications are simple and easy | Interval |
+
+In the earlier reliability check, Q30 to Q34 did not form a reliable index (alpha = 0.54), so Q31 to Q34 enter the model as four separate predictors, not one combined score.
+
+```{r}
+#| label: setup
+library(tidyverse)
+library(haven)
+library(labelled)
+library(gt)
+library(broom)
+
+data <- read_sav("Case 31 Data_efcu_1_MD_cleaned.sav")
+
+reg_data <- data |>
+  transmute(
+    overall      = as.numeric(q37r),
+    confidential = as.numeric(q31),
+    prompt       = as.numeric(q32),
+    needs        = as.numeric(q33),
+    easy         = as.numeric(q34)
+  ) |>
+  drop_na()
+
+nrow(reg_data)
+```
+
+## Why a multiple regression
+
+A multiple regression is appropriate because all four hypotheses share one outcome, the overall rating, and the predictors overlap. Testing them together shows each one's unique effect while accounting for the others, and avoids the extra false positives of four separate tests. All of the variables are interval scales, which also fits regression.
+
+# Descriptive Statistics
+
+```{r}
+#| label: tbl-h5-descriptives
+#| tbl-cap: "Descriptive statistics for the variables in the regression"
+reg_data |>
+  pivot_longer(everything(), names_to = "variable") |>
+  group_by(variable) |>
+  summarise(
+    n = n(),
+    mean = round(mean(value), 2),
+    sd = round(sd(value), 2),
+    min = min(value),
+    max = max(value)
+  ) |>
+  gt()
+```
+
+```{r}
+#| label: tbl-h5-correlations
+#| tbl-cap: "Correlations among the variables"
+round(cor(reg_data), 2) |>
+  as.data.frame() |>
+  rownames_to_column("variable") |>
+  gt()
+```
+
+All variables have n = 121 (@tbl-h5-descriptives). Loan processing promptness has the strongest correlation with the overall rating (r = .43), followed by services meeting needs (r = .37) and confidentiality (r = .33), while loan application ease is almost unrelated (r = .08) (@tbl-h5-correlations). The predictors are only modestly correlated with each other (the highest is promptness with ease, r = .40), so multicollinearity should not be a problem.
+
+# Multiple Regression
+
+```{r}
+#| label: h5-model
+model <- lm(overall ~ confidential + prompt + needs + easy, data = reg_data)
+summary(model)
+```
+
+```{r}
+#| label: tbl-h5-coefficients
+#| tbl-cap: "Regression coefficients (unstandardized B, 95% CI, and standardized beta)"
+# Standardized betas: refit the model with every variable converted to z-scores
+std_model <- lm(scale(overall) ~ scale(confidential) + scale(prompt) + scale(needs) + scale(easy),
+                data = reg_data)
+
+tidy(model, conf.int = TRUE) |>
+  mutate(beta = c(NA, round(coef(std_model)[-1], 2))) |>
+  mutate(
+    term = recode(term, "(Intercept)" = "Intercept",
+                  confidential = "Q31 Confidentiality (H5a)",
+                  prompt = "Q32 Prompt processing (H5b)",
+                  needs = "Q33 Services meet needs (H5c)",
+                  easy = "Q34 Easy applications (H5d)"),
+    across(c(estimate, std.error, statistic, conf.low, conf.high), \(x) round(x, 2)),
+    p.value = format.pval(p.value, digits = 3, eps = .001)
+  ) |>
+  select(term, B = estimate, SE = std.error, t = statistic, p = p.value,
+         CI_low = conf.low, CI_high = conf.high, beta) |>
+  gt()
+```
+
+```{r}
+#| label: h5-fit
+glance(model) |>
+  select(r.squared, adj.r.squared, sigma, statistic, p.value, df, df.residual, nobs) |>
+  mutate(across(where(is.numeric), \(x) round(x, 3)))
+```
+
+## Checking the assumptions
+
+```{r}
+#| label: tbl-h5-vif
+#| tbl-cap: "Variance inflation factors (values under about 5 suggest no multicollinearity problem)"
+predictors <- c("confidential", "prompt", "needs", "easy")
+
+map_dfr(predictors, \(v) {
+  others <- setdiff(predictors, v)
+  r2 <- summary(lm(reformulate(others, response = v), data = reg_data))$r.squared
+  tibble(predictor = v, VIF = round(1 / (1 - r2), 2))
+}) |>
+  gt()
+```
+
+```{r}
+#| label: fig-h5-diagnostics
+#| fig-cap: "Residual diagnostics for the regression model"
+#| fig-width: 8
+#| fig-height: 7
+par(mfrow = c(2, 2))
+plot(model)
+par(mfrow = c(1, 1))
+```
+
+The VIF values range from 1.07 to 1.40, well under 5, so multicollinearity is not a concern (@tbl-h5-vif). The residuals are roughly normal in the Q-Q plot apart from a few low outliers (cases 93, 97, and 104), and no case comes close to a Cook's distance of 0.5 (@fig-h5-diagnostics). The banded pattern in the residuals comes from the whole-number rating scale. Overall, the assumptions are reasonably met.
+
+# Results for Each Hypothesis
+
+## Overall model
+
+Together, the four predictors explain about 30% of the variation in members' overall rating of the credit union's management (R² = .301, adjusted R² = .276), and the model is significant (F(4, 116) = 12.46, p < .001) (@tbl-h5-coefficients). The remaining 70% comes from factors this survey did not measure.
+
+## H5a: Confidentiality
+
+H5a is supported. Members who agree the credit union keeps their information confidential rate its overall management higher (B = 0.19, β = .18, t(116) = 2.12, p = .036), which suggests that trust in how accounts are protected matters to how members see the credit union.
+
+## H5b: Prompt loan processing
+
+H5b is supported. Prompt loan processing is the strongest predictor of members' overall rating (B = 0.31, β = .34, t(116) = 3.71, p < .001). Members who see loan applications handled quickly rate the credit union's management higher, so speed is where the credit union has the most influence on how it is seen.
+
+## H5c: Services meet members' needs
+
+H5c is supported. Members who agree that the credit union's services meet their needs rate its overall management higher (B = 0.29, β = .27, t(116) = 3.40, p < .001). How well services fit members' needs clearly shapes how they judge the credit union's management.
+
+## H5d: Easy loan applications
+
+H5d is not supported. Ease of loan applications does not significantly predict the overall rating (B = -0.07, β = -.07, t(116) = -0.86, p = .390). Ease is correlated with prompt processing (r = .40), so members may care more about how quickly loans are handled than how simple the form is.
+
+# Conclusion
+
+Three of the four hypotheses are supported: confidentiality (H5a), prompt loan processing (H5b), and services meeting needs (H5c) each positively predict members' overall attitude toward the credit union's operational efficiency, while loan application ease (H5d) does not. Prompt loan processing matters most (β = .34), followed by services meeting needs (β = .27) and confidentiality (β = .18). This suggests that the credit union can improve members' overall view most by speeding up loan processing and keeping its services matched to member needs.
+
+## Appendix {.unnumbered}
+
+- [GitHub Pages report](https://michelleeediazzz.github.io/IC-Case-31-Summary-of-Data-Analysis-for-H5a-H5d/Diaz,%20Michelle-IC%20Case%2031%20Summary%20of%20Data%20Analysis%20R3%20R6%20R4.html)
+- [GitHub Repo for Case 31](https://github.com/MichelleeeDiazzz/IC-Case-31-Summary-of-Data-Analysis-for-H5a-H5d.git)
